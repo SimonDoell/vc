@@ -19,6 +19,7 @@ struct VcBuffer {
     VkBuffer buffer;
     VkDeviceMemory memory;
     VkDeviceSize capacity;
+    VkBufferUsageFlags usage;
 };
 
 static inline void log_error(const char* str) {
@@ -44,8 +45,8 @@ static inline uint32_t find_memory_type(VcContext context, uint32_t type_filter,
     return UINT32_MAX;
 }
 
-static inline uint32_t* load_spirv_shader(const char* file_path) {
-    if (!file_path) return NULL;
+static inline uint32_t* load_spirv_shader(const char* file_path, uint64_t* code_size) {
+    if (!file_path || !code_size) return NULL;
 
     FILE* f = fopen(file_path, "rb");
 
@@ -73,6 +74,8 @@ static inline uint32_t* load_spirv_shader(const char* file_path) {
         free(buffer);
         return NULL;
     }
+
+    *code_size = size;
 
     return buffer;
 }
@@ -213,8 +216,9 @@ VcBuffer vcBufferCreate(
 ) {
     if (!context) return NULL;
     
-    VcBuffer buffer = calloc(1, sizeof(struct VcBuffer));
+    VcBuffer buffer  = calloc(1, sizeof(struct VcBuffer));
     buffer->capacity = capacity;
+    buffer->usage    = usage;
 
     const VkBufferCreateInfo create_info = {
         .sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -320,6 +324,55 @@ VcPipelineLayout vcPipelineLayoutCreate(VcContext context, VcLayout* layouts, ui
 void vcPipelineLayoutFree(VcContext context, VcPipelineLayout layout) {
     if (!context || !layout) return;
     vkDestroyPipelineLayout(context->device, layout, NULL);
+}
+
+VcShader vcShaderCreate(VcContext context, unsigned char* shader_source, unsigned int shader_len) {
+    if (!shader_source) return NULL;
+
+    const VkShaderModuleCreateInfo create_info = {
+        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = (size_t)shader_len,
+        .pCode = (const uint32_t*)shader_source,
+    };
+
+    VcShader shader;
+    check_result(vkCreateShaderModule(context->device, &create_info, NULL, &shader), "vkCreateShaderModule() failed");
+
+    return shader;
+}
+
+void vcShaderFree(VcContext context, VcShader* shader) {
+    if (!shader || !*shader) return;
+    vkDestroyShaderModule(context->device, *shader, NULL);
+    *shader = NULL;
+}
+
+VcPipeline vcPipelineCreate(VcContext context, VcPipelineLayout pipeline_layout, VcShader shader) {
+    if (!context || !pipeline_layout || !shader) return NULL;
+
+    const VkPipelineShaderStageCreateInfo create_info = {
+        .sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+        .stage  = VK_SHADER_STAGE_COMPUTE_BIT,
+        .module = shader,
+        .pName  = "main", // entry point name
+    };
+    
+    const VkComputePipelineCreateInfo pipeline_create_info = {
+        .sType  = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .stage  = create_info,
+        .layout = pipeline_layout,
+    };
+
+    VcPipeline pipeline;
+    check_result(vkCreateComputePipelines(context->device, NULL, 1, &pipeline_create_info, NULL, &pipeline), "vkCreateComputePipelines() failed");
+
+    return pipeline;
+}
+
+void vcPipelineFree(VcContext context, VcPipeline* pipeline) {
+    if (!pipeline || !*pipeline) return;
+    vkDestroyPipeline(context->device, *pipeline, NULL);
+    *pipeline = NULL;
 }
 
 #ifdef __cplusplus

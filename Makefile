@@ -11,6 +11,7 @@ SOURCES = $(wildcard src/*.c) $(wildcard vc/*.c)
 SHADERS = $(wildcard shaders/*.comp)
 SPIRV   = $(patsubst shaders/%.comp,$(SHADER_DIR)/%.spv,$(SHADERS))
 OBJECTS = $(addprefix $(BUILD_DIR)/,$(notdir $(SOURCES:.c=.o)))
+SHADER_HEADERS = $(patsubst shaders/%.comp,$(SHADER_DIR)/%.h,$(SHADERS))
 
 TARGET = build/$(BUILD)/main
 
@@ -37,7 +38,7 @@ else
 	$(error Unknown build config: $(BUILD))
 endif
 
-INCLUDE_DIRS = -I./vc
+INCLUDE_DIRS = -I./vc -I./$(SHADER_DIR)
 CFLAGS  = $(COMMON_FLAGS) $(OPT_FLAGS) $(SAN_FLAGS) $(INCLUDE_DIRS)
 LDFLAGS = -flto $(SAN_FLAGS)
 LDLIBS  = -lm -lvulkan
@@ -56,13 +57,19 @@ $(SHADER_DIR)/%.spv: shaders/%.comp
 	@mkdir -p $(dir $@)
 	@$(GLSLANG_VALIDATOR) -V --quiet $< -o $@
 
-$(TARGET): $(OBJECTS) $(SPIRV)
+$(SHADER_DIR)/%.h: $(SHADER_DIR)/%.spv
+	@mkdir -p $(dir $@)
+	@xxd -i $< > $@
+
+$(OBJECTS): $(SHADER_HEADERS)
+
+$(TARGET): $(OBJECTS)
 	@mkdir -p $(dir $@)
 	@$(COMPILER) $(LDFLAGS) $(OBJECTS) $(LDLIBS) -o $@
 
 all: $(TARGET)
 
-shaders: $(SPIRV)
+shaders: $(SPIRV) $(SHADER_HEADERS)
 
 run: $(TARGET)
 	@./$(TARGET)

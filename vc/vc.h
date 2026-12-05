@@ -18,6 +18,8 @@ typedef struct VcBuffer*              VcBuffer;
 typedef VkDescriptorSetLayoutBinding  VcLayoutBinding;
 typedef VkDescriptorSetLayout         VcLayout;
 typedef VkPipelineLayout              VcPipelineLayout;
+typedef VkShaderModule                VcShader;
+typedef VkPipeline                    VcPipeline;
 
 VcContext vcContextCreate(void);
 const VkPhysicalDeviceProperties* vcContextDeviceProperties(VcContext context);
@@ -34,6 +36,12 @@ VcLayout vcLayoutCreate(VcContext context, VcLayoutBinding* bindings, uint32_t b
 void vcLayoutFree(VcContext context, VcLayout* layouts, uint32_t layout_count);
 VcPipelineLayout vcPipelineLayoutCreate(VcContext context, VcLayout* layouts, uint32_t layout_count);
 void vcPipelineLayoutFree(VcContext context, VcPipelineLayout layout);
+
+VcShader vcShaderCreate(VcContext context, unsigned char* shader_source, unsigned int shader_len);
+void vcShaderFree(VcContext context, VcShader* shader);
+
+VcPipeline vcPipelineCreate(VcContext context, VcPipelineLayout pipeline_layout, VcShader shader);
+void vcPipelineFree(VcContext context, VcPipeline* pipeline);
 
 #ifdef __cplusplus
 }
