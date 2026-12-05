@@ -1,4 +1,4 @@
-COMPILER ?= clang
+COMPILER = clang
 GLSLANG_VALIDATOR ?= glslangValidator
 
 BUILD ?= release

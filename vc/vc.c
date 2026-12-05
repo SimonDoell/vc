@@ -2,12 +2,15 @@
 
 #ifdef __cplusplus
 extern "C" {
-#endif
+#endif // __cplusplus
+
+#define countof(arr) (sizeof(arr)/sizeof(arr[0]))
 
 struct VcContext {
     VkInstance instance;
     VkPhysicalDevice physical_device;
     VkPhysicalDeviceProperties physical_properties;
+    VkPhysicalDeviceMemoryProperties memory_properties;
     VkDevice device;
     VkQueue qeue;
 };
@@ -41,22 +44,89 @@ static inline uint32_t find_memory_type(VcContext context, uint32_t type_filter,
     return UINT32_MAX;
 }
 
+static inline uint32_t* load_spirv_shader(const char* file_path) {
+    if (!file_path) return NULL;
+
+    FILE* f = fopen(file_path, "rb");
+
+    if (!f) {
+        fclose(f);
+        return NULL;
+    }
+
+    fseek(f, 0, SEEK_END);
+    uint64_t size = (uint64_t)ftell(f);
+    fseek(f, 0, SEEK_SET);
+
+    uint32_t* buffer = malloc(size);
+
+    if (!buffer) {
+        fclose(f);
+        return NULL;
+    }
+    
+    uint64_t read = fread(buffer, 1, size, f);
+
+    fclose(f);
+
+    if (size != read) {
+        free(buffer);
+        return NULL;
+    }
+
+    return buffer;
+}
+
+static inline bool check_validation_layer_support(void) {
+    uint32_t layer_count;
+    vkEnumerateInstanceLayerProperties(&layer_count, NULL);
+    VkLayerProperties properties[layer_count];
+    vkEnumerateInstanceLayerProperties(&layer_count, properties);
+
+    for (uint32_t i = 0; i < layer_count; ++i) {
+        if (strcmp(properties[i].layerName, "VK_LAYER_KHRONOS_validation") == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 VcContext vcContextCreate(void) {
     VcContext context = calloc(1, sizeof(struct VcContext));
+
+    #ifdef NDEBUG
+        const bool enableValidationLayers = false;
+    #else
+        const bool enableValidationLayers = true;
+    #endif // NDEBUG
+
+    const char* validationLayers[] = {
+        "VK_LAYER_KHRONOS_validation"
+    };
+
+    const bool validationLayerSupported = check_validation_layer_support();
+
+    if (enableValidationLayers && !validationLayerSupported) {
+        log_error("Validation layers not suported!");
+        abort();
+    }
 
     // --- Instance creation ---
     const VkApplicationInfo app_info = {
         .sType              = VK_STRUCTURE_TYPE_APPLICATION_INFO,
         .pApplicationName   = "vc",
-        .pEngineName        = "vc",
-        .applicationVersion = VK_MAKE_VERSION(0, 1, 0),
-        .engineVersion      = VK_MAKE_VERSION(0, 1, 0),
+        .applicationVersion = VK_MAKE_VERSION(1, 0, 0),
         .apiVersion         = VK_API_VERSION_1_3,
     };
 
-    const VkInstanceCreateInfo create_info = {
+    VkInstanceCreateInfo create_info = {
         .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
         .pApplicationInfo = &app_info,
+    #ifndef NDEBUG
+        .enabledLayerCount = countof(validationLayers),
+        .ppEnabledLayerNames = validationLayers,
+    #endif // NDEBUG
     };
 
     check_result(vkCreateInstance(&create_info, NULL, &context->instance), "vkCreateInstance() failed");
@@ -94,6 +164,7 @@ VcContext vcContextCreate(void) {
     }
 
     context->physical_device = devices[selected_device];
+    vkGetPhysicalDeviceMemoryProperties(context->physical_device, &context->memory_properties);
 
     // --- Create logical device ---
     const VkDeviceQueueCreateInfo queue_info = {
@@ -116,9 +187,14 @@ VcContext vcContextCreate(void) {
     return context;
 }
 
-const char* vcContextDeviceName(VcContext context) {
+const VkPhysicalDeviceProperties* vcContextDeviceProperties(VcContext context) {
     if (!context) return NULL;
-    return context->physical_properties.deviceName;
+    return &context->physical_properties;
+}
+
+const VkPhysicalDeviceMemoryProperties* vcContextDeviceMemoryProperties(VcContext context) {
+    if (!context) return NULL;
+    return &context->memory_properties;
 }
 
 void vcContextFree(VcContext* context) {
@@ -135,7 +211,7 @@ VcBuffer vcBufferCreate(
     VkBufferUsageFlags usage,
     VkMemoryPropertyFlags properties
 ) {
-    if (!context || capacity == 0) return NULL;
+    if (!context) return NULL;
     
     VcBuffer buffer = calloc(1, sizeof(struct VcBuffer));
     buffer->capacity = capacity;
@@ -188,8 +264,64 @@ void vcBufferFree(VcContext context, VcBuffer* buffer) {
     *buffer = NULL;
 }
 
+VcLayoutBinding vcLayoutBindingCreate(VcContext context, uint32_t binding, VkDescriptorType descriptor_type) {
+    VcLayoutBinding layout_binding = {0};
 
+    if (!context) return layout_binding;
+
+    layout_binding.binding = binding;
+    layout_binding.descriptorType = descriptor_type;
+    layout_binding.descriptorCount = 1;
+    layout_binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+
+    return layout_binding;
+}
+
+VcLayout vcLayoutCreate(VcContext context, VcLayoutBinding* bindings, uint32_t binding_count) {
+    VcLayout layout = {0};
+
+    if (!context || !bindings || binding_count == 0) {
+        log_error("layout_new()");
+        return layout;
+    }
+    
+    const VkDescriptorSetLayoutCreateInfo create_info = {
+        .sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = binding_count,
+        .pBindings    = bindings,
+    };
+
+    check_result(vkCreateDescriptorSetLayout(context->device, &create_info, NULL, &layout), "vkCreateDescriptorSetLayout()");
+
+    return layout;
+}
+
+void vcLayoutFree(VcContext context, VcLayout* layouts, uint32_t layout_count) {
+    if (!context || !layouts || !layout_count) return;
+
+    for (uint32_t i = 0; i < layout_count; ++i) {
+        vkDestroyDescriptorSetLayout(context->device, layouts[i], NULL);
+        layouts[i] = NULL;
+    }
+}
+
+VcPipelineLayout vcPipelineLayoutCreate(VcContext context, VcLayout* layouts, uint32_t layout_count) {
+    const VkPipelineLayoutCreateInfo create_info = {
+        .sType          = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = layout_count,
+        .pSetLayouts    = layouts,
+    };
+
+    VcPipelineLayout pipeline_layout = {0};
+    check_result(vkCreatePipelineLayout(context->device, &create_info, NULL, &pipeline_layout), "vkCreatePipelineLayout()");
+    return pipeline_layout;
+}
+
+void vcPipelineLayoutFree(VcContext context, VcPipelineLayout layout) {
+    if (!context || !layout) return;
+    vkDestroyPipelineLayout(context->device, layout, NULL);
+}
 
 #ifdef __cplusplus
 }
-#endif
+#endif // __cplusplus
