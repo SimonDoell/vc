@@ -1,17 +1,17 @@
 COMPILER = clang
-GLSLANG_VALIDATOR ?= glslangValidator
+GLSLANG_VALIDATOR = glslangValidator
 
 BUILD ?= release
 BUILD_DIR = build/$(BUILD)
 SHADER_DIR = build/shaders
 
-COMMON_FLAGS = -std=c99 -Wall -Wextra -Wpedantic -Wno-unused -Wconversion -Wsign-conversion -Wshadow -Wformat=2 -Wnull-dereference -Wdouble-promotion -Wstrict-prototypes -Wmissing-prototypes -Wold-style-definition -Wundef -Wcast-qual -Wwrite-strings
+COMMON_FLAGS = -std=c99 -Wall -Wextra -Wpedantic -Wno-unused -Wconversion -Wno-sign-conversion -Wshadow -Wformat=2 -Wnull-dereference -Wdouble-promotion -Wstrict-prototypes -Wmissing-prototypes -Wold-style-definition -Wundef -Wcast-qual -Wwrite-strings
 
 SOURCES = $(wildcard src/*.c) $(wildcard vc/*.c)
 SHADERS = $(wildcard shaders/*.comp)
 SPIRV   = $(patsubst shaders/%.comp,$(SHADER_DIR)/%.spv,$(SHADERS))
 OBJECTS = $(addprefix $(BUILD_DIR)/,$(notdir $(SOURCES:.c=.o)))
-SHADER_HEADERS = $(patsubst shaders/%.comp,$(SHADER_DIR)/%.h,$(SHADERS))
+SHADER_HEADERS = $(patsubst shaders/%.comp,$(SHADER_DIR)/%.shader,$(SHADERS))
 
 TARGET = build/$(BUILD)/main
 
@@ -62,9 +62,16 @@ $(SHADER_DIR)/%.spv: shaders/%.comp
 	@mkdir -p $(dir $@)
 	@$(GLSLANG_VALIDATOR) -V --quiet $< -o $@
 
-$(SHADER_DIR)/%.h: $(SHADER_DIR)/%.spv
+$(SHADER_DIR)/%.shader: $(SHADER_DIR)/%.spv
 	@mkdir -p $(dir $@)
-	@xxd -i $< > $@
+	@{ \
+		echo "#ifndef SHADER_$(notdir $(basename $@))_H"; \
+		echo "#define SHADER_$(notdir $(basename $@))_H"; \
+		echo ""; \
+		xxd -n shader_$(notdir $(basename $@)) -i $<; \
+		echo ""; \
+		echo "#endif"; \
+	} > $@
 
 $(OBJECTS): $(SHADER_HEADERS)
 

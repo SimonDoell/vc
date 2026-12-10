@@ -1,9 +1,9 @@
+#include <vulkan/vulkan.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
-#include <vulkan/vulkan.h>
 
 #ifndef VC_H
 #define VC_H
@@ -12,36 +12,27 @@
 extern "C" {
 #endif // __cplusplus
 
-typedef struct VcContext*             VcContext;
-typedef struct VcBuffer*              VcBuffer;
-
-typedef VkDescriptorSetLayoutBinding  VcLayoutBinding;
-typedef VkDescriptorSetLayout         VcLayout;
-typedef VkPipelineLayout              VcPipelineLayout;
-typedef VkShaderModule                VcShader;
-typedef VkPipeline                    VcPipeline;
+typedef struct VcContext*     VcContext;
+typedef struct VcShader*      VcShader;
+typedef struct VcBuffer*      VcBuffer;
+typedef struct VcBufferSet*   VcBufferSet;
 
 VcContext vcContextCreate(void);
-const VkPhysicalDeviceProperties* vcContextDeviceProperties(VcContext context);
-const VkPhysicalDeviceMemoryProperties* vcContextDeviceMemoryProperties(VcContext context);
-void vcContextFree(VcContext* context);
+void vcContextFree(VcContext context);
+VkPhysicalDeviceProperties* vcContextGetPhysicalDeviceProperties(VcContext context);
+VkPhysicalDeviceMemoryProperties* vcContextGetDeviceMemoryProperties(VcContext context);
 
-VcBuffer vcBufferCreate(VcContext context, VkDeviceSize capacity, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties);
-void* vcBufferMap(VcContext context, VcBuffer buffer);
-void vcBufferUnmap(VcContext context, VcBuffer buffer, void** mapped);
-void vcBufferFree(VcContext context, VcBuffer* buffer);
+VcShader vcShaderCreate(VcContext context, unsigned char* bytes, unsigned int length);
+void vcShaderFree(VcContext context, VcShader shader);
+void vcShaderBindSets(VcContext context, VcShader shader, VcBufferSet* set_array, uint64_t set_count);
+void vcShaderDispatch(VcContext context, VcShader shader);
 
-VcLayoutBinding vcLayoutBindingCreate(VcContext context, uint32_t binding, VkDescriptorType descriptor_type);
-VcLayout vcLayoutCreate(VcContext context, VcLayoutBinding* bindings, uint32_t binding_count);
-void vcLayoutFree(VcContext context, VcLayout* layouts, uint32_t layout_count);
-VcPipelineLayout vcPipelineLayoutCreate(VcContext context, VcLayout* layouts, uint32_t layout_count);
-void vcPipelineLayoutFree(VcContext context, VcPipelineLayout layout);
+VcBuffer vcBufferCreate(VcContext context, uint64_t size);
+void vcBufferFree(VcContext context, VcBuffer buffer);
+void vcBufferCopyInto(VcContext context, VcBuffer buffer, void* ptr);
+void vcBufferCopyFrom(VcContext context, VcBuffer buffer, void* ptr);
 
-VcShader vcShaderCreate(VcContext context, unsigned char* shader_source, unsigned int shader_len);
-void vcShaderFree(VcContext context, VcShader* shader);
-
-VcPipeline vcPipelineCreate(VcContext context, VcPipelineLayout pipeline_layout, VcShader shader);
-void vcPipelineFree(VcContext context, VcPipeline* pipeline);
+VcBufferSet vcBufferSetCreate(VcContext context, VcBuffer* buffer_arr, uint64_t buffer_count);
 
 #ifdef __cplusplus
 }

@@ -1,33 +1,29 @@
 Diagnostics:
-  Suppress:
-    - unused-includes
-    - unused-variable
-    - unused-parameter
-    - unused-function
-    - unused-private-field
+    Suppress:
+        - unused-includes
 
 CompileFlags:
-  Add:
-    - -x
-    - c
-    - -std=c11
-    - -Wall
-    - -Wextra
-    - -Wpedantic
-    - -Wno-unused
-    - -Wconversion
-    - -Wsign-conversion
-    - -Wshadow
-    - -Wformat=2
-    - -Wnull-dereference
-    - -Wdouble-promotion
-    - -Wstrict-prototypes
-    - -Wmissing-prototypes
-    - -Wold-style-definition
-    - -Wundef
-    - -Wcast-qual
-    - -Wwrite-strings
-    - -DMINUSCULE_IMPLEMENTATION
-    - -I../vc
-    - -I../build/shaders
-    - -lvulkan
+    Add:
+        - -x
+        - c
+        - -std=c99
+        - -Wall
+        - -Wextra
+        - -Wpedantic
+        - -Wno-unused
+        - -Wconversion
+        - -Wsign-conversion
+        - -Wshadow
+        - -Wformat=2
+        - -Wnull-dereference
+        - -Wdouble-promotion
+        - -Wstrict-prototypes
+        - -Wmissing-prototypes
+        - -Wold-style-definition
+        - -Wundef
+        - -Wcast-qual
+        - -Wwrite-strings
+        - -DMINUSCULE_IMPLEMENTATION
+        - -I../vc
+        - -I../build/shaders
+        - -lvulkan

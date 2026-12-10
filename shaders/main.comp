@@ -2,12 +2,15 @@
 
 layout(local_size_x = 256) in;
 
-layout(set = 0, binding = 0) buffer DataBuffer {
-    float data[];
+layout(set = 0, binding = 0) buffer DataBuffer0 {
+    float data0[];
+};
+
+layout(set = 0, binding = 1) buffer DataBuffer1 {
+    float data1[];
 };
 
 void main() {
     uint idx = gl_GlobalInvocationID.x;
-    float val = data[idx];
-    data[idx] = val * val;
+    data0[idx] = data0[idx] * data0[idx];
 }
