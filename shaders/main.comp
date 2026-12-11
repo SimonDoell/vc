@@ -1,4 +1,4 @@
-#version 450
+#version 460
 
 layout(local_size_x = 256) in;
 
@@ -6,7 +6,11 @@ layout(set = 0, binding = 0) buffer DataBuffer {
     float data[];
 };
 
+layout(set = 1, binding = 0) buffer DataBuffer1 {
+    float data1[];
+};
+
 void main() {
-    // uint idx = gl_GlobalInvocationID.x;
-    // data[idx] = data[idx] * data[idx];
+    uint idx = gl_GlobalInvocationID.x;
+    data[idx] = data[idx] * data[idx];
 }

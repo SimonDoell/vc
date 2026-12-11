@@ -1,4 +1,5 @@
 #include "vc.h"
+#include "reflection.h"
 
 #ifndef countof
 #define countof(arr) (sizeof(arr)/sizeof(arr[0]))
@@ -24,7 +25,7 @@ struct VcContext {
 };
 
 struct VcShader {
-    uint32_t* sets_with_buffer_count;
+    uint32_t* set_buffer_count;
     uint32_t set_count;
     VkShaderModule shader;
 };
@@ -41,6 +42,30 @@ struct VcBufferSet {
     VkDescriptorSet set;
     uint32_t buffer_count;
 };
+
+/*
+ * SPIR-V representation                Vulkan descriptor type
+ * Uniform + BufferBlock decoration     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+ * Uniform + Block decoration           VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+ * StorageBuffer + Block decoration     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+ * 
+ * OpName %13 "DataBuffer"
+ * 
+ * OpDecorate %12 ArrayStride 4
+ * OpDecorate %13 BufferBlock
+ * 
+ * OpDecorate %15 DescriptorSet 0
+ * OpDecorate %15 Binding 0
+ * 
+ * %12 = OpTypeRuntimeArray %float
+ * %13 = OpTypeStruct %12
+ * %14 = OpTypePointer Uniform %13
+ * %15 = OpVariable %14 Uniform
+ */
+
+static inline void log_error(const char* message) {
+    fprintf(stderr, "[ERROR] %s\n", message);
+}
 
 static inline void check_result(VkResult result, const char* message, const char* file, int line) {
     if (result != VK_SUCCESS) {
@@ -232,28 +257,6 @@ VkPhysicalDeviceMemoryProperties* vcContextGetDeviceMemoryProperties(VcContext c
     return &context->memory_properties;
 }
 
-VcShader vcShaderCreate(VcContext context, unsigned char* bytes, unsigned int length) {
-    VcShader shader = (VcShader)calloc(1, sizeof(struct VcShader));
-
-    // TODO -> Add runtime shader reflection! (buffers only)
-    
-    const VkShaderModuleCreateInfo create_info = {
-        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-        .codeSize = (size_t)length,
-        .pCode = (uint32_t*)bytes,
-    };
-    
-    check_result(vkCreateShaderModule(context->device, &create_info, NULL, &shader->shader), "vkCreateShaderModule() failed", __FILE__, __LINE__);
-
-    return shader;
-}
-
-void vcShaderFree(VcContext context, VcShader shader) {
-    if (!context || !shader) return;
-    vkDestroyShaderModule(context->device, shader->shader, NULL);
-    free(shader);
-}
-
 VcBuffer vcBufferCreate(VcContext context, uint32_t capacity) {
     VcBuffer buffer = (VcBuffer)calloc(1, sizeof(struct VcBuffer));
     buffer->capacity = (VkDeviceSize)capacity;
@@ -375,4 +378,43 @@ void vcBufferSetFree(VcContext context, VcBufferSet set) {
     vkDestroyDescriptorSetLayout(context->device, set->layout, NULL);
     vkDestroyDescriptorPool(context->device, set->pool, NULL);
     free(set);
+}
+
+VcShader vcShaderCreate(VcContext context, unsigned char* bytes, unsigned int length) {
+    VcShader shader = (VcShader)calloc(1, sizeof(struct VcShader));
+    uint32_t* words = (uint32_t*)bytes;
+
+    if (words[0] != 0x07230203) log_error("Wrong magic number in shader creation!");
+    if (length % 4 != 0) log_error("Wrong length of shader; Must satisfy length % 4 == 0!");
+    
+    uint32_t reflection_count;
+    SpvReflection* reflection = reflect_shader(words, length / 4, &reflection_count);
+
+    // TODO: Use reflection
+    
+    free(reflection);
+    
+    const VkShaderModuleCreateInfo create_info = {
+        .sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = (size_t)length,
+        .pCode    = words,
+    };
+    
+    check_result(vkCreateShaderModule(context->device, &create_info, NULL, &shader->shader), "vkCreateShaderModule() failed", __FILE__, __LINE__);
+
+    return shader;
+}
+
+void vcShaderFree(VcContext context, VcShader shader) {
+    if (!context || !shader) return;
+    vkDestroyShaderModule(context->device, shader->shader, NULL);
+    free(shader);
+}
+
+void vcShaderBindSets(VcContext context, VcShader shader, VcBufferSet* set_array, uint32_t set_count) {
+    if (!context || !shader || !set_array || !set_count) return;
+}
+
+void vcShaderDispatch(VcContext context, VcShader shader) {
+    if (!context || !shader) return;
 }
