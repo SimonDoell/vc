@@ -1,5 +1,4 @@
 #include "vc.h"
-#include "reflection.h"
 
 #ifndef countof
 #define countof(arr) (sizeof(arr)/sizeof(arr[0]))
@@ -11,14 +10,19 @@ typedef struct {
 
 struct VcContext {
     VkInstance instance;
+    
     VkPhysicalDevice physical_device;
     VkDevice device;
+
     VkQueue queue;
     uint32_t selected_queue;
 
     // Properties for querying information about the device
     VkPhysicalDeviceProperties physical_properties;
     VkPhysicalDeviceMemoryProperties memory_properties;
+
+    VkCommandPool cmd_pool;
+    VkCommandBuffer cmd_buffer;
 
     // allocators for allocating buffers etc
     VcDeviceAllocator device_allocator;
@@ -27,7 +31,10 @@ struct VcContext {
 struct VcShader {
     uint32_t* set_buffer_count;
     uint32_t set_count;
-    VkShaderModule shader;
+    VkShaderModule shader; // can be NULL
+    VkPipelineLayout layout;
+    VkPipeline pipeline;
+    VkFence fence;
 };
 
 struct VcBuffer {
@@ -229,18 +236,42 @@ static inline void select_phyiscal_device(VcContext context) {
     vkGetDeviceQueue(context->device, context->selected_queue, 0, &context->queue);
 }
 
+static inline void create_cmd_buffers(VcContext context) {
+    if (!context) return;
+
+    const VkCommandPoolCreateInfo pool_create_info = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .queueFamilyIndex = context->selected_queue,
+        .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+    };
+
+    check_result(vkCreateCommandPool(context->device, &pool_create_info, NULL, &context->cmd_pool), "vkCreateCommandPool() failed", __FILE__, __LINE__);
+
+    const VkCommandBufferAllocateInfo alloc_info = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool = context->cmd_pool,
+        .commandBufferCount = 1,
+        .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+    };
+
+    check_result(vkAllocateCommandBuffers(context->device, &alloc_info, &context->cmd_buffer), "vkAllocateCommandBuffers() failed", __FILE__, __LINE__);
+}
+
 VcContext vcContextCreate(void) {
     VcContext context = (VcContext)calloc(1, sizeof(struct VcContext));
     create_instance(&context->instance);
     select_phyiscal_device(context);
     vkGetPhysicalDeviceProperties(context->physical_device, &context->physical_properties);
     vkGetPhysicalDeviceMemoryProperties(context->physical_device, &context->memory_properties);
+    create_cmd_buffers(context);
     context->device_allocator = vcDeviceAllocatorCreate();
     return context;
 }
 
 void vcContextFree(VcContext context) {
     if (!context) return;
+    vkFreeCommandBuffers(context->device, context->cmd_pool, 1, &context->cmd_buffer);
+    vkDestroyCommandPool(context->device, context->cmd_pool, NULL);
     vcDeviceAllocatorFree(&context->device_allocator);
     vkDestroyDevice(context->device, NULL);
     vkDestroyInstance(context->instance, NULL);
@@ -381,18 +412,16 @@ void vcBufferSetFree(VcContext context, VcBufferSet set) {
 }
 
 VcShader vcShaderCreate(VcContext context, unsigned char* bytes, unsigned int length) {
-    VcShader shader = (VcShader)calloc(1, sizeof(struct VcShader));
-    uint32_t* words = (uint32_t*)bytes;
+    VcShader shader  = (VcShader)calloc(1, sizeof(struct VcShader));
+    shader->pipeline = NULL; // later lazy-created in vcShaderBind
+    uint32_t* words  = (uint32_t*)bytes;
 
     if (words[0] != 0x07230203) log_error("Wrong magic number in shader creation!");
     if (length % 4 != 0) log_error("Wrong length of shader; Must satisfy length % 4 == 0!");
-    
-    uint32_t reflection_count;
-    SpvReflection* reflection = reflect_shader(words, length / 4, &reflection_count);
 
-    // TODO: Use reflection
-    
-    free(reflection);
+    for (uint32_t i = 0; i < shader->set_count; ++i) {
+        printf("%i\n", (int)shader->set_buffer_count[i]);
+    }
     
     const VkShaderModuleCreateInfo create_info = {
         .sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
@@ -402,19 +431,82 @@ VcShader vcShaderCreate(VcContext context, unsigned char* bytes, unsigned int le
     
     check_result(vkCreateShaderModule(context->device, &create_info, NULL, &shader->shader), "vkCreateShaderModule() failed", __FILE__, __LINE__);
 
+    const VkFenceCreateInfo fence_create = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,};
+    check_result(vkCreateFence(context->device, &fence_create, NULL, &shader->fence), "vkCreateFence() failed", __FILE__, __LINE__);
+
     return shader;
 }
 
 void vcShaderFree(VcContext context, VcShader shader) {
     if (!context || !shader) return;
-    vkDestroyShaderModule(context->device, shader->shader, NULL);
+    if (shader->shader) {
+        vkDestroyShaderModule(context->device, shader->shader, NULL);
+    } else {
+        vkDestroyPipelineLayout(context->device, shader->layout, NULL);
+        vkDestroyPipeline(context->device, shader->pipeline, NULL);
+    }
+    vkDestroyFence(context->device, shader->fence, NULL);
     free(shader);
 }
 
-void vcShaderBindSets(VcContext context, VcShader shader, VcBufferSet* set_array, uint32_t set_count) {
-    if (!context || !shader || !set_array || !set_count) return;
-}
+void vcShaderDispatch(VcContext context, VcShader shader, VcBufferSet* set_array, uint32_t set_count, uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ) {
+    if (shader->shader) {
+        VkDescriptorSetLayout layouts[set_count];
+        for (uint32_t i = 0; i < set_count; ++i)
+            layouts[i] = set_array[i]->layout;
+        
+        const VkPipelineLayoutCreateInfo layout_create_info = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            .setLayoutCount = set_count,
+            .pSetLayouts = layouts,
+        };
 
-void vcShaderDispatch(VcContext context, VcShader shader) {
-    if (!context || !shader) return;
+        check_result(vkCreatePipelineLayout(context->device, &layout_create_info, NULL, &shader->layout), "vkCreatePipelineLayout() failed", __FILE__, __LINE__);
+
+        const VkPipelineShaderStageCreateInfo create_info = {
+            .sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage  = VK_SHADER_STAGE_COMPUTE_BIT,
+            .module = shader->shader,
+            .pName  = "main", // entry point name
+        };
+        
+        const VkComputePipelineCreateInfo pipeline_create_info = {
+            .sType  = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+            .stage  = create_info,
+            .layout = shader->layout,
+        };
+
+        check_result(vkCreateComputePipelines(context->device, NULL, 1, &pipeline_create_info, NULL, &shader->pipeline), "vkCreateComputePipelines() failed", __FILE__, __LINE__);
+
+        vkDestroyShaderModule(context->device, shader->shader, NULL);
+        shader->shader = NULL;
+    }
+
+    VkDescriptorSet sets[set_count];
+    for (uint32_t i = 0; i < set_count; ++i)
+        sets[i] = set_array[i]->set;
+
+
+    const VkCommandBufferBeginInfo begin = {
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+    };
+    
+    vkBeginCommandBuffer(context->cmd_buffer, &begin);
+    vkCmdBindPipeline(context->cmd_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, shader->pipeline);
+    vkCmdBindDescriptorSets(context->cmd_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, shader->layout, 0, set_count, sets, 0, NULL);
+    vkCmdDispatch(context->cmd_buffer, groupCountX, groupCountY, groupCountZ);
+    vkEndCommandBuffer(context->cmd_buffer);
+
+    const VkSubmitInfo submit = {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .commandBufferCount = 1,
+        .pCommandBuffers = &context->cmd_buffer,
+    };
+    
+    vkQueueSubmit(context->queue, 1, &submit, shader->fence);
+
+    vkWaitForFences(context->device, 1, &shader->fence, VK_TRUE, UINT64_MAX);
+
+    vkResetFences(context->device, 1, &shader->fence);
 }

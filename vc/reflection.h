@@ -130,7 +130,7 @@ static inline SpvReflection* reflect_shader(const uint32_t* words, uint32_t word
                 switch (decoration) {
                     case DecorationBinding:       {reflection->binding          = optional; break;}
                     case DecorationDescriptorSet: {reflection->descriptor_set   = optional; break;}
-                    case DecorationBufferBlock:   {reflection->has_buffer_block = true;   break;}
+                    case DecorationBufferBlock:   {reflection->has_buffer_block = true;     break;}
                 }
             }
         }
