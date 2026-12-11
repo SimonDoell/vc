@@ -24,15 +24,16 @@ VkPhysicalDeviceMemoryProperties* vcContextGetDeviceMemoryProperties(VcContext c
 
 VcShader vcShaderCreate(VcContext context, unsigned char* bytes, unsigned int length);
 void vcShaderFree(VcContext context, VcShader shader);
-void vcShaderBindSets(VcContext context, VcShader shader, VcBufferSet* set_array, uint64_t set_count);
+void vcShaderBindSets(VcContext context, VcShader shader, VcBufferSet* set_array, uint32_t set_count);
 void vcShaderDispatch(VcContext context, VcShader shader);
 
-VcBuffer vcBufferCreate(VcContext context, uint64_t size);
+VcBuffer vcBufferCreate(VcContext context, uint32_t size);
 void vcBufferFree(VcContext context, VcBuffer buffer);
 void vcBufferCopyInto(VcContext context, VcBuffer buffer, void* ptr);
 void vcBufferCopyFrom(VcContext context, VcBuffer buffer, void* ptr);
 
-VcBufferSet vcBufferSetCreate(VcContext context, VcBuffer* buffer_arr, uint64_t buffer_count);
+VcBufferSet vcBufferSetCreate(VcContext context, VcBuffer* buffer_arr, uint32_t buffer_count);
+void vcBufferSetFree(VcContext context, VcBufferSet set);
 
 #ifdef __cplusplus
 }

@@ -4,27 +4,16 @@
 #define countof(arr) (sizeof(arr)/sizeof(arr[0]))
 #endif
 
-static inline void check_result(VkResult result, const char* message, const char* file, int line) {
-    if (result != VK_SUCCESS) {
-        fprintf(stderr, "[FATAL CODE %i | %s at %i] %s\n", (int)result, file, line, message);
-        abort();
-    }
-}
-
 typedef struct {
-    int _;
+    char _;
 } VcDeviceAllocator;
-
-static inline VcDeviceAllocator vcDeviceAllocatorCreate(void);
-static inline void vcDeviceAllocatorFree(VcDeviceAllocator* allocator) {
-    if (!allocator) return;
-}
 
 struct VcContext {
     VkInstance instance;
     VkPhysicalDevice physical_device;
     VkDevice device;
     VkQueue queue;
+    uint32_t selected_queue;
 
     // Properties for querying information about the device
     VkPhysicalDeviceProperties physical_properties;
@@ -35,19 +24,74 @@ struct VcContext {
 };
 
 struct VcShader {
-    VkDescriptorSetLayout layout;
+    uint32_t* sets_with_buffer_count;
+    uint32_t set_count;
     VkShaderModule shader;
 };
 
 struct VcBuffer {
-    uint64_t size;
     VkBuffer buffer;
+    VkDeviceMemory memory;
+    VkDeviceSize capacity;
 };
 
 struct VcBufferSet {
+    VkDescriptorPool pool;
     VkDescriptorSetLayout layout;
     VkDescriptorSet set;
+    uint32_t buffer_count;
 };
+
+static inline void check_result(VkResult result, const char* message, const char* file, int line) {
+    if (result != VK_SUCCESS) {
+        fprintf(stderr, "[FATAL CODE %i | %s at %i] %s\n", (int)result, file, line, message);
+        abort();
+    }
+}
+
+static inline uint32_t find_memory_type(VcContext context, uint32_t type_filter, VkMemoryPropertyFlags properties) {
+    VkPhysicalDeviceMemoryProperties mem_props;
+    vkGetPhysicalDeviceMemoryProperties(context->physical_device, &mem_props);
+    
+    for (uint32_t i = 0; i < mem_props.memoryTypeCount; i++)
+        if ((type_filter & (1 << i)) && (mem_props.memoryTypes[i].propertyFlags & properties) == properties)
+            return i;
+    
+    check_result(VK_ERROR_FRAGMENTATION, "Failed to find suitable memory type!", __FILE__, __LINE__);
+    return UINT32_MAX;
+}
+
+static inline VcDeviceAllocator vcDeviceAllocatorCreate(void) {
+    return (VcDeviceAllocator){0};
+}
+
+static inline void vcDeviceAllocatorFree(VcDeviceAllocator* allocator) {
+    if (!allocator) return;
+}
+
+static inline VkDeviceMemory vcDeviceAllocatorAllocateMemory(
+    VcContext context,
+    VkMemoryRequirements requirements,
+    VkMemoryPropertyFlags properties
+) {
+    uint32_t mem_type = find_memory_type(context, requirements.memoryTypeBits, properties);
+
+    VkMemoryAllocateInfo alloc_info = {
+        .sType           = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+        .allocationSize  = requirements.size,
+        .memoryTypeIndex = mem_type,
+    };
+
+    VkDeviceMemory memory;
+    check_result(vkAllocateMemory(context->device, &alloc_info, NULL, &memory), "vkAllocateMemory() failed",    __FILE__, __LINE__);
+
+    return memory;
+}
+
+static inline void vkDeviceAllocatorFreeMemory(VcContext context, VkDeviceMemory memory) {
+    if (!memory) return;
+    vkFreeMemory(context->device, memory, NULL);
+}
 
 static inline bool check_validation_layer_supported(void) {
     uint32_t count;
@@ -141,6 +185,7 @@ static inline void select_phyiscal_device(VcContext context) {
     }
 
     context->physical_device = devices[selected_device];
+    context->selected_queue  = selected_queue;
 
     const VkDeviceQueueCreateInfo queue_info = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
@@ -156,7 +201,7 @@ static inline void select_phyiscal_device(VcContext context) {
     };
     
     check_result(vkCreateDevice(context->physical_device, &device_info, NULL, &context->device), "vkCreateDevice() failed", __FILE__, __LINE__);
-    vkGetDeviceQueue(context->device, selected_queue, 0, &context->queue);
+    vkGetDeviceQueue(context->device, context->selected_queue, 0, &context->queue);
 }
 
 VcContext vcContextCreate(void) {
@@ -165,6 +210,7 @@ VcContext vcContextCreate(void) {
     select_phyiscal_device(context);
     vkGetPhysicalDeviceProperties(context->physical_device, &context->physical_properties);
     vkGetPhysicalDeviceMemoryProperties(context->physical_device, &context->memory_properties);
+    context->device_allocator = vcDeviceAllocatorCreate();
     return context;
 }
 
@@ -173,6 +219,7 @@ void vcContextFree(VcContext context) {
     vcDeviceAllocatorFree(&context->device_allocator);
     vkDestroyDevice(context->device, NULL);
     vkDestroyInstance(context->instance, NULL);
+    free(context);
 }
 
 VkPhysicalDeviceProperties* vcContextGetPhysicalDeviceProperties(VcContext context) {
@@ -185,10 +232,11 @@ VkPhysicalDeviceMemoryProperties* vcContextGetDeviceMemoryProperties(VcContext c
     return &context->memory_properties;
 }
 
-
 VcShader vcShaderCreate(VcContext context, unsigned char* bytes, unsigned int length) {
     VcShader shader = (VcShader)calloc(1, sizeof(struct VcShader));
 
+    // TODO -> Add runtime shader reflection! (buffers only)
+    
     const VkShaderModuleCreateInfo create_info = {
         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
         .codeSize = (size_t)length,
@@ -203,4 +251,128 @@ VcShader vcShaderCreate(VcContext context, unsigned char* bytes, unsigned int le
 void vcShaderFree(VcContext context, VcShader shader) {
     if (!context || !shader) return;
     vkDestroyShaderModule(context->device, shader->shader, NULL);
+    free(shader);
+}
+
+VcBuffer vcBufferCreate(VcContext context, uint32_t capacity) {
+    VcBuffer buffer = (VcBuffer)calloc(1, sizeof(struct VcBuffer));
+    buffer->capacity = (VkDeviceSize)capacity;
+    
+    const VkBufferCreateInfo create_info = {
+        .sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .size        = capacity,
+        .usage       = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+    };
+    
+    check_result(vkCreateBuffer(context->device, &create_info, NULL, &buffer->buffer), "vkCreateBuffer() failed", __FILE__, __LINE__);
+
+    VkMemoryRequirements mem_reqs = {0};
+    vkGetBufferMemoryRequirements(context->device, buffer->buffer, &mem_reqs);
+
+    buffer->memory = vcDeviceAllocatorAllocateMemory(context, mem_reqs, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+    
+    check_result(vkBindBufferMemory(context->device, buffer->buffer, buffer->memory, 0), "vkBindBufferMemory() failed", __FILE__, __LINE__);
+
+    return buffer;
+}
+
+void vcBufferFree(VcContext context, VcBuffer buffer) {
+    if (!context || !buffer) return;
+    vkDestroyBuffer(context->device, buffer->buffer, NULL);
+    vkDeviceAllocatorFreeMemory(context, buffer->memory);
+    free(buffer);
+}
+
+void vcBufferCopyInto(VcContext context, VcBuffer buffer, void* ptr) {
+    if (!context || !buffer || !ptr) return;
+    void* data = NULL;
+    vkMapMemory(context->device, buffer->memory, 0, buffer->capacity, 0, &data);
+    memcpy(data, ptr, buffer->capacity);
+    vkUnmapMemory(context->device, buffer->memory);
+}
+
+void vcBufferCopyFrom(VcContext context, VcBuffer buffer, void* ptr) {
+    if (!context || !buffer || !ptr) return;
+    void* data = NULL;
+    vkMapMemory(context->device, buffer->memory, 0, buffer->capacity, 0, &data);
+    memcpy(ptr, data, buffer->capacity);
+    vkUnmapMemory(context->device, buffer->memory);
+}
+
+VcBufferSet vcBufferSetCreate(VcContext context, VcBuffer* buffer_arr, uint32_t buffer_count) {
+    VcBufferSet set = (VcBufferSet)calloc(1, sizeof(struct VcBufferSet));
+    set->buffer_count = buffer_count;
+
+    VkDescriptorSetLayoutBinding bindings[buffer_count];
+    for (uint32_t i = 0; i < buffer_count; ++i) {
+        bindings[i] = (VkDescriptorSetLayoutBinding){
+            .binding         = i,
+            .descriptorCount = 1,
+            .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .stageFlags      = VK_SHADER_STAGE_COMPUTE_BIT,
+        };
+    }
+
+    const VkDescriptorPoolSize size = {
+        .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        .descriptorCount = buffer_count,
+    };
+
+    const VkDescriptorPoolCreateInfo pool_create_info = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .maxSets = 1,
+        .pPoolSizes = &size,
+        .poolSizeCount = 1,
+    };
+
+    check_result(vkCreateDescriptorPool(context->device, &pool_create_info, NULL, &set->pool), "vkCreateDescriptorPool() failed", __FILE__, __LINE__);
+
+    const VkDescriptorSetLayoutCreateInfo create_info = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = buffer_count,
+        .pBindings = bindings,
+    };
+    
+    check_result(vkCreateDescriptorSetLayout(context->device, &create_info, NULL, &set->layout), "vkCreateDescriptorSetLayout() failed", __FILE__, __LINE__);
+
+    const VkDescriptorSetAllocateInfo alloc_info = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorSetCount = 1,
+        .descriptorPool = set->pool,
+        .pSetLayouts = &set->layout,
+    };
+    
+    check_result(vkAllocateDescriptorSets(context->device, &alloc_info, &set->set), "vkAllocateDescriptorSets() failed", __FILE__, __LINE__);
+
+    VkDescriptorBufferInfo buffer_info[buffer_count];
+    VkWriteDescriptorSet writes[buffer_count];
+    
+    for (uint32_t i = 0; i < buffer_count; ++i) {
+        buffer_info[i] = (VkDescriptorBufferInfo){
+            .buffer = buffer_arr[i]->buffer,
+            .offset = 0,
+            .range  = buffer_arr[i]->capacity,
+        };
+        
+        writes[i] = (VkWriteDescriptorSet){
+            .sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .dstSet          = set->set,
+            .dstBinding      = i,
+            .descriptorCount = 1,
+            .pBufferInfo     = &buffer_info[i],
+        };
+    }
+    
+    vkUpdateDescriptorSets(context->device, buffer_count, writes, 0, NULL);
+
+    return set;
+}
+
+void vcBufferSetFree(VcContext context, VcBufferSet set) {
+    if (!context || !set) return;
+    vkDestroyDescriptorSetLayout(context->device, set->layout, NULL);
+    vkDestroyDescriptorPool(context->device, set->pool, NULL);
+    free(set);
 }
