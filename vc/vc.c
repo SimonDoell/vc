@@ -50,26 +50,6 @@ struct VcBufferSet {
     uint32_t buffer_count;
 };
 
-/*
- * SPIR-V representation                Vulkan descriptor type
- * Uniform + BufferBlock decoration     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
- * Uniform + Block decoration           VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
- * StorageBuffer + Block decoration     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
- * 
- * OpName %13 "DataBuffer"
- * 
- * OpDecorate %12 ArrayStride 4
- * OpDecorate %13 BufferBlock
- * 
- * OpDecorate %15 DescriptorSet 0
- * OpDecorate %15 Binding 0
- * 
- * %12 = OpTypeRuntimeArray %float
- * %13 = OpTypeStruct %12
- * %14 = OpTypePointer Uniform %13
- * %15 = OpVariable %14 Uniform
- */
-
 static inline void log_error(const char* message) {
     fprintf(stderr, "[ERROR] %s\n", message);
 }
@@ -288,9 +268,9 @@ VkPhysicalDeviceMemoryProperties* vcContextGetDeviceMemoryProperties(VcContext c
     return &context->memory_properties;
 }
 
-VcBuffer vcBufferCreate(VcContext context, uint32_t capacity) {
+VcBuffer vcBufferCreate(VcContext context, uint64_t capacity) {
     VcBuffer buffer = (VcBuffer)calloc(1, sizeof(struct VcBuffer));
-    buffer->capacity = (VkDeviceSize)capacity;
+    buffer->capacity = capacity;
     
     const VkBufferCreateInfo create_info = {
         .sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,

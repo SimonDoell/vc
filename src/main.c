@@ -21,7 +21,7 @@ int main(void) {
 
     vcBufferCopyFrom(context, buffer, values);
 
-    for (uint32_t i = 0; i < 10; ++i)
+    for (uint32_t i = 0; i < 128; ++i)
         printf("%f ", (double)values[i]);
     printf("\n");
 

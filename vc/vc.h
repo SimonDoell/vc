@@ -26,7 +26,7 @@ VcShader vcShaderCreate(VcContext context, unsigned char* bytes, unsigned int le
 void vcShaderFree(VcContext context, VcShader shader);
 void vcShaderDispatch(VcContext context, VcShader shader, VcBufferSet* set_array, uint32_t set_count, uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ);
 
-VcBuffer vcBufferCreate(VcContext context, uint32_t size);
+VcBuffer vcBufferCreate(VcContext context, uint64_t size);
 void vcBufferFree(VcContext context, VcBuffer buffer);
 void vcBufferCopyInto(VcContext context, VcBuffer buffer, void* ptr);
 void vcBufferCopyFrom(VcContext context, VcBuffer buffer, void* ptr);
