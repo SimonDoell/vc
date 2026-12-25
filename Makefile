@@ -1,15 +1,14 @@
-COMPILER = clang
+COMPILER ?= clang
 GLSLANG_VALIDATOR = glslangValidator
 
 BUILD ?= release
 BUILD_DIR = build/$(BUILD)
 SHADER_DIR = build/shaders
 
-COMMON_FLAGS = -std=c99 -Wall -Wextra -Wpedantic -Wno-unused -Wconversion -Wno-sign-conversion -Wshadow -Wformat=2 -Wnull-dereference -Wdouble-promotion -Wstrict-prototypes -Wmissing-prototypes -Wold-style-definition -Wundef -Wcast-qual -Wwrite-strings
+COMMON_FLAGS = -std=c99 -Wall -Wextra -Wpedantic -Wno-unused -Wno-unused-function -Wno-unused-parameter -Wconversion -Wno-sign-conversion -Wshadow -Wformat=2 -Wnull-dereference -Wdouble-promotion -Wstrict-prototypes -Wmissing-prototypes -Wold-style-definition -Wundef -Wcast-qual -Wwrite-strings
 
 SOURCES = $(wildcard src/*.c) $(wildcard vc/*.c)
 SHADERS = $(wildcard shaders/*.comp)
-SPIRV   = $(patsubst shaders/%.comp,$(SHADER_DIR)/%.spv,$(SHADERS))
 OBJECTS = $(addprefix $(BUILD_DIR)/,$(notdir $(SOURCES:.c=.o)))
 SHADER_HEADERS = $(patsubst shaders/%.comp,$(SHADER_DIR)/%.shader,$(SHADERS))
 
@@ -56,19 +55,18 @@ $(BUILD_DIR)/%.o: vc/%.c
 	@mkdir -p $(BUILD_DIR)
 	@$(COMPILER) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
-.PRECIOUS: $(SHADER_DIR)/%.spv
-
-$(SHADER_DIR)/%.spv: shaders/%.comp
+$(SHADER_DIR)/%.shader: shaders/%.comp
 	@mkdir -p $(dir $@)
-	@$(GLSLANG_VALIDATOR) -V --quiet $< -o $@
-
-$(SHADER_DIR)/%.shader: $(SHADER_DIR)/%.spv
-	@mkdir -p $(dir $@)
-	@{ \
-		echo "#ifndef SHADER_$(notdir $(basename $@))_H"; \
-		echo "#define SHADER_$(notdir $(basename $@))_H"; \
+	@WORDS=$$($(GLSLANG_VALIDATOR) -V --quiet -x -o /dev/stdout $<) && \
+	NAME=$(notdir $(basename $@)) && \
+	{ \
+		echo "#ifndef SHADER_$${NAME}_H"; \
+		echo "#define SHADER_$${NAME}_H"; \
+		echo "#include <stdint.h>"; \
 		echo ""; \
-		xxd -n shader_$(notdir $(basename $@)) -i $<; \
+		echo "static const uint32_t shader_$${NAME}[] = {"; \
+		printf '%s\n' "$$WORDS"; \
+		echo "};"; \
 		echo ""; \
 		echo "#endif"; \
 	} > $@
@@ -79,7 +77,7 @@ $(TARGET): $(OBJECTS)
 	@mkdir -p $(dir $@)
 	@$(COMPILER) $(LDFLAGS) $(OBJECTS) $(LDLIBS) -o $@
 
-shaders: $(SPIRV) $(SHADER_HEADERS)
+shaders: $(SHADER_HEADERS)
 
 ifeq ($(BUILD),valgrind)
 run: $(TARGET)
