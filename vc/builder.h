@@ -30,6 +30,8 @@ VbType vbTypeUint (VbBuilder builder);
 VbType vbTypeBool (VbBuilder builder);
 VbType vbTypeFloat(VbBuilder builder);
 
+VbBuffer vbBindBuffer(VbBuilder builder, uint32_t set, uint32_t binding, VbType array_type);
+
 VbFunction vbCreateFunction(VbBuilder builder, VbType function_return_type);
 VbValue vbFunctionAddParameter(VbBuilder builder, VbType type);
 void vbFunctionReturnValue(VbBuilder builder, VbFunction function, VbValue value);

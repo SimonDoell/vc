@@ -5,24 +5,11 @@
 #include "main.shader"
 #include "builder.h"
 
-// static inline VbBytecode shader_square(void) {
-//     VbBuilder builder = vbCreateBuilder();
-//     // VbBuffer buffer = vbBindBuffer(builder, 0, 0, VB_TYPE_FLOAT);
-//     VbFunction function = vbCreateFunction(builder, VB_TYPE_VOID);
-//     {
-//         VbFloat arg0 = {vbFunctionAddParameter(function, VB_TYPE_FLOAT)};
-//         VbUint  arg1 = {vbFunctionAddParameter(function, VB_TYPE_UINT )};
-//     }
-//     vbEndFunction(function);
-//     VbEntryPoint main = vbCreateEntryPoint(builder, "main", 64, 1, 1);
-//     {
-//     }
-//     vbEndEntryPoint(main);
-//     return vbBuilderGetBytecode(builder);
-// }
-
 static inline VbBytecode shader_square(void) {
     VbBuilder builder = vbCreateBuilder();
+
+    VbBuffer buffer0 = vbBindBuffer(builder, 0, 0, vbTypeFloat(builder));
+    VbBuffer buffer1 = vbBindBuffer(builder, 0, 0, vbTypeUint(builder));
 
     VbFunction function0 = vbCreateFunction(builder, vbTypeFloat(builder));
     {

@@ -196,21 +196,9 @@ static inline uint32_t vbFindTypeId(VbBuilder builder, uint32_t type_op_code, ui
 }
 
 static inline uint32_t vbCreateType(VbBuilder builder, uint32_t type_op_code, uint32_t operand_count, uint32_t* operands) {
-    uint32_t word_count = 0;
-    
-    switch (type_op_code) {
-        case SpvOpTypeVoid:   word_count = 2; break;
-        case SpvOpTypeBool:   word_count = 2; break;
-        case SpvOpTypeInt:    word_count = 4; break;
-        case SpvOpTypeFloat:  word_count = 3; break;
-    }
-
-    if (word_count == 0)
-        return UINT32_MAX;
-
     const uint32_t type_result_id = vbBuilderAllocId(builder);
 
-    vbStreamPushOp  (&builder->types, type_op_code, word_count);
+    vbStreamPushOp  (&builder->types, type_op_code, 2 + operand_count);
     vbStreamPushWord(&builder->types, type_result_id);
     for (uint32_t i = 0; i < operand_count; ++i)
         vbStreamPushWord(&builder->types, operands[i]);
@@ -218,20 +206,77 @@ static inline uint32_t vbCreateType(VbBuilder builder, uint32_t type_op_code, ui
     return type_result_id;
 }
 
-static inline VbType vbRetrieveType(VbBuilder builder, uint32_t type_op_code, uint32_t operand_count, uint32_t* operands) {
-    const uint32_t type_id = vbFindTypeId(builder, type_op_code, operand_count, operands);
-    if (type_id) return (VbType){.id = type_id};
+static inline VbType vbRetrieveType(VbBuilder builder, uint32_t type_op_code, uint32_t operand_count, uint32_t* operands, bool unique /*if true, always creates the type*/) {
+    if (!unique) {
+        const uint32_t type_id = vbFindTypeId(builder, type_op_code, operand_count, operands);
+        if (type_id)
+            return (VbType){.id = type_id};
+    }
     return (VbType){.id = vbCreateType(builder, type_op_code, operand_count, operands)};
 }
 
-VbType vbTypeVoid(VbBuilder builder)  {return vbRetrieveType(builder, SpvOpTypeVoid,  0, NULL);}
-VbType vbTypeInt(VbBuilder builder)   {return vbRetrieveType(builder, SpvOpTypeInt,   2, (uint32_t[]){32, 0});}
-VbType vbTypeUint(VbBuilder builder)  {return vbRetrieveType(builder, SpvOpTypeInt,   2, (uint32_t[]){32, 1});}
-VbType vbTypeBool(VbBuilder builder)  {return vbRetrieveType(builder, SpvOpTypeBool,  0, NULL);}
-VbType vbTypeFloat(VbBuilder builder) {return vbRetrieveType(builder, SpvOpTypeFloat, 1, (uint32_t[]){32});}
+VbType vbTypeVoid(VbBuilder builder)  {return vbRetrieveType(builder, SpvOpTypeVoid,  0, NULL, false);}
+VbType vbTypeInt(VbBuilder builder)   {return vbRetrieveType(builder, SpvOpTypeInt,   2, (uint32_t[]){32, 0}, false);}
+VbType vbTypeUint(VbBuilder builder)  {return vbRetrieveType(builder, SpvOpTypeInt,   2, (uint32_t[]){32, 1}, false);}
+VbType vbTypeBool(VbBuilder builder)  {return vbRetrieveType(builder, SpvOpTypeBool,  0, NULL, false);}
+VbType vbTypeFloat(VbBuilder builder) {return vbRetrieveType(builder, SpvOpTypeFloat, 1, (uint32_t[]){32}, false);}
 
-static inline VbType vbTypePointer(VbBuilder builder, VbType pointee_type, SpvStorageClass storage_class) {
-    return vbRetrieveType(builder, SpvOpTypePointer, 2, (uint32_t[]){storage_class, pointee_type.id});
+static inline VbType vbTypePointer(VbBuilder builder, VbType pointee_type, SpvStorageClass storage_class, bool unique) {
+    return vbRetrieveType(builder, SpvOpTypePointer, 2, (uint32_t[]){storage_class, pointee_type.id}, unique);
+}
+
+static inline VbType vbTypeRuntimeArray(VbBuilder builder, VbType type, bool unique) {
+    return vbRetrieveType(builder, SpvOpTypeRuntimeArray, 1, (uint32_t[]){type.id}, unique);
+}
+
+static inline VbType vbTypeStruct(VbBuilder builder, VbType member, bool unique, bool generate_offset_decorations) {
+    VbType struct_type = vbRetrieveType(builder, SpvOpTypeStruct, 1, (uint32_t[]){member.id}, unique);
+    if (generate_offset_decorations) {
+        vbStreamPushOp  (&builder->annotations, SpvOpMemberDecorate, 5);
+        vbStreamPushWord(&builder->annotations, struct_type.id);
+        vbStreamPushWord(&builder->annotations, 0);
+        vbStreamPushWord(&builder->annotations, SpvDecorationOffset);
+        vbStreamPushWord(&builder->annotations, 0);
+    }
+    return struct_type;
+}
+
+VbBuffer vbBindBuffer(VbBuilder builder, uint32_t set, uint32_t binding, VbType array_type) {
+    VbType member       = vbTypeRuntimeArray(builder, array_type, false);
+    VbType struct_type   = vbTypeStruct(builder, member, true, true);
+    VbType pointer_type  = vbTypePointer(builder, struct_type, SpvStorageClassUniform, false);
+
+    const uint32_t buffer_result_id = vbBuilderAllocId(builder);
+    
+    vbStreamPushOp  (&builder->globals, SpvOpVariable, 4);
+    vbStreamPushWord(&builder->globals, pointer_type.id);
+    vbStreamPushWord(&builder->globals, buffer_result_id);
+    vbStreamPushWord(&builder->globals, SpvStorageClassUniform);
+
+    vbStreamPushOp  (&builder->annotations, SpvOpDecorate, 3);
+    vbStreamPushWord(&builder->annotations, struct_type.id);
+    vbStreamPushWord(&builder->annotations, SpvDecorationBufferBlock);
+
+    vbStreamPushOp  (&builder->annotations, SpvOpDecorate, 4);
+    vbStreamPushWord(&builder->annotations, buffer_result_id);
+    vbStreamPushWord(&builder->annotations, SpvDecorationDescriptorSet);
+    vbStreamPushWord(&builder->annotations, set);
+    
+    vbStreamPushOp  (&builder->annotations, SpvOpDecorate, 4);
+    vbStreamPushWord(&builder->annotations, buffer_result_id);
+    vbStreamPushWord(&builder->annotations, SpvDecorationBinding);
+    vbStreamPushWord(&builder->annotations, binding);
+
+    /*
+     * [13] OpDecorate %17 ArrayStride 4
+     * [14] OpDecorate %18 BufferBlock
+     * [15] OpMemberDecorate %18 0 Offset 0
+     * [16] OpDecorate %20 Binding 0
+     * [17] OpDecorate %20 DescriptorSet 0
+     * [18] OpDecorate %35 BuiltIn WorkgroupSize
+     */
+    
+    return (VbBuffer){.id = buffer_result_id};
 }
 
 VbFunction vbCreateFunction(VbBuilder builder, VbType function_return_type) {
